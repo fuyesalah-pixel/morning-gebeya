@@ -110,6 +110,15 @@ async def show(
         return None
 
 
+async def ensure_reply_keyboard(bot, chat_id: int, lang: str) -> None:
+    """Set/refresh the persistent bottom reply keyboard without leaving extra clutter."""
+    try:
+        msg = await bot.send_message(chat_id, "\u200b", reply_markup=reply_menu_kb(lang), disable_notification=True)
+        await bot.delete_message(chat_id, msg.message_id)
+    except TelegramAPIError:
+        logger.debug("Could not refresh reply keyboard for %s", chat_id, exc_info=True)
+
+
 async def send_inline_with_persistent(
     bot,
     chat_id: int,
@@ -118,16 +127,14 @@ async def send_inline_with_persistent(
     inline_markup: InlineKeyboardMarkup,
     *,
     disable_preview: bool = True,
+    set_reply_keyboard: bool = False,
 ) -> Message:
-    """Send a new bot message, set the persistent reply keyboard, then attach inline buttons."""
-    sent = await bot.send_message(
-        chat_id, text, parse_mode="HTML", reply_markup=reply_menu_kb(lang), disable_web_page_preview=disable_preview
+    """Send a bot message with inline buttons. Optionally refresh the bottom reply keyboard."""
+    if set_reply_keyboard:
+        await ensure_reply_keyboard(bot, chat_id, lang)
+    return await bot.send_message(
+        chat_id, text, parse_mode="HTML", reply_markup=inline_markup, disable_web_page_preview=disable_preview
     )
-    try:
-        await bot.edit_message_reply_markup(chat_id=chat_id, message_id=sent.message_id, reply_markup=inline_markup)
-    except TelegramAPIError as exc:
-        logger.warning("Could not attach inline keyboard: %s", exc)
-    return sent
 
 
 async def send_with_reply_keyboard(

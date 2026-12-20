@@ -1,4 +1,4 @@
-"""Start, persistent menu, language switching and global cancel handling."""
+﻿"""Start, persistent menu, language switching and global cancel handling."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ async def cmd_start(message: Message, state: FSMContext, session: AsyncSession, 
         categories = await catalog_service.list_top_categories(session)
         markup = main_menu_kb(lang, categories, show_bulk=user.buyer_type == "trader")
         text = main_menu_text(lang, user, settings_map)
-    await send_inline_with_persistent(message.bot, message.chat.id, text, lang, markup)
+    await send_inline_with_persistent(message.bot, message.chat.id, text, lang, markup, set_reply_keyboard=True)
 
 
 @router.message(Command("cancel"))
@@ -91,7 +91,7 @@ async def reply_menu(message: Message, state: FSMContext, session: AsyncSession,
 async def reply_cart(message: Message, state: FSMContext, session: AsyncSession, user: User, lang: str) -> None:
     await state.clear()
     text, markup = await cart_text_and_markup(session, user, lang)
-    await send_inline_with_persistent(message.bot, message.chat.id, text, lang, markup)
+    await send_inline_with_persistent(message.bot, message.chat.id, text, lang, markup, set_reply_keyboard=True)
 
 
 @router.message(F.text.in_(CANCEL_TEXTS))
@@ -142,3 +142,4 @@ async def cb_lang_set(callback: CallbackQuery, session: AsyncSession, user: User
         await bot.send_message(chat_id, t(new_lang, "reply.language_changed"), reply_markup=reply_menu_kb(new_lang))
     except Exception:  # noqa: BLE001 - keyboard refresh is best-effort
         logger.debug("Could not refresh reply keyboard", exc_info=True)
+
