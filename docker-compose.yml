@@ -1,0 +1,53 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-morning_gebeya}
+      POSTGRES_USER: ${POSTGRES_USER:-morning}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-morning} -d ${POSTGRES_DB:-morning_gebeya}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-morning}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-morning_gebeya}
+      BACKUP_DIR: /app/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backups:/app/backups
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m scripts.seed &&
+             python -m bot"
+    ports:
+      - "${WEB_PORT:-8080}:${WEB_PORT:-8080}"
+
+  backup:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-morning}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-morning_gebeya}
+      BACKUP_DIR: /app/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backups:/app/backups
+    command: ["python", "-m", "bot.backup", "--loop"]
+
+volumes:
+  pgdata:
