@@ -1,6 +1,4 @@
-"""Application configuration loaded from environment variables."""
-
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
@@ -47,6 +45,18 @@ class Settings(BaseSettings):
     backup_interval_seconds: int = 86400
 
     log_level: str = "INFO"
+
+    @field_validator("admin_group_id", mode="before")
+    @classmethod
+    def _parse_admin_group_id(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("must be a valid integer chat ID") from exc
 
     @field_validator("delivery_fee", "other_region_delivery_fee", mode="before")
     @classmethod

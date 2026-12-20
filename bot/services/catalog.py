@@ -1,4 +1,4 @@
-"""Catalog, category, product search and admin product persistence."""
+﻿"""Catalog, category, product search and admin product persistence."""
 
 from __future__ import annotations
 
@@ -95,7 +95,8 @@ async def get_category(session: AsyncSession, category_id: int) -> Category | No
 async def create_category(
     session: AsyncSession, parent_id: int | None, name_am: str, name_en: str
 ) -> Category:
-    stmt = select(func.max(Category.position)).where(Category.parent_id.is_(parent_id))
+    parent_cond = Category.parent_id.is_(None) if parent_id is None else Category.parent_id == parent_id
+    stmt = select(func.max(Category.position)).where(parent_cond)
     max_pos = (await session.scalar(stmt)) or 0
     category = Category(
         parent_id=parent_id,
@@ -111,7 +112,12 @@ async def create_category(
 
 async def move_category(session: AsyncSession, category: Category, direction: int) -> bool:
     """Move a category up (-1) or down (+1) among its siblings."""
-    stmt = select(Category).where(Category.parent_id.is_(category.parent_id)).order_by(
+    sibling_cond = (
+        Category.parent_id.is_(None)
+        if category.parent_id is None
+        else Category.parent_id == category.parent_id
+    )
+    stmt = select(Category).where(sibling_cond).order_by(
         Category.position.asc(), Category.id.asc()
     )
     siblings = list((await session.scalars(stmt)).all())
@@ -385,3 +391,4 @@ async def delete_product(session: AsyncSession, product: Product) -> str:
     await session.delete(product)
     await session.flush()
     return "deleted"
+
