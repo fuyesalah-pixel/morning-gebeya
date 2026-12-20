@@ -18,6 +18,7 @@ from bot.keyboards.checkout import (
     delivery_method_kb,
     edit_kb,
     name_kb,
+    order_complete_kb,
     payment_instructions_kb,
     payment_kb,
     proof_kb,
@@ -197,12 +198,15 @@ async def begin_checkout(
     await _ask_phone(callback.bot, callback.message.chat.id, lang, state, old_message_id=callback.message.message_id)
 
 
-async def _ask_phone(bot, chat_id: int, lang: str, state: FSMContext, *, old_message_id: int | None) -> None:
+async def _ask_phone(
+    bot, chat_id: int, lang: str, state: FSMContext, *, old_message_id: int | None, preserve: bool = False
+) -> None:
     await state.set_state(CheckoutStates.phone)
-    await state.update_data(
-        co_phone=None, co_name=None, co_delivery_type=None, co_city=None, co_address=None,
-        co_payment=None, co_proof=None, co_edit=None,
-    )
+    if not preserve:
+        await state.update_data(
+            co_phone=None, co_name=None, co_delivery_type=None, co_city=None, co_address=None,
+            co_payment=None, co_proof=None, co_edit=None,
+        )
     text = t(lang, "co.phone_title", progress=_progress(lang, 1))
     sent = await send_with_reply_keyboard(bot, chat_id, text, reply_phone_kb(lang), old_message_id=old_message_id)
     await state.update_data(co_prompt_id=sent.message_id)
@@ -269,10 +273,10 @@ async def _send_payment(bot, chat_id: int, lang: str, state: FSMContext, session
 
 async def _accept_phone(message: Message, state: FSMContext, session: AsyncSession, user: User, lang: str, phone: str) -> None:
     data = await state.get_data()
+    was_edit = data.get("co_edit") == "phone"
     await state.update_data(co_phone=phone, co_edit=None)
     old_prompt = data.get("co_prompt_id")
-    if data.get("co_edit") == "phone" and data.get("co_name") and data.get("co_delivery_type") and data.get("co_payment"):
-        await state.update_data(co_phone=phone)
+    if was_edit and data.get("co_name") and data.get("co_delivery_type") and data.get("co_payment"):
         text = await _summary_text(session, user, lang, {**data, "co_phone": phone})
         if text:
             await _send_summary_message(message.bot, message.chat.id, lang, state, text, old_message_id=old_prompt)
@@ -382,7 +386,7 @@ async def checkout_address_text(message: Message, state: FSMContext, session: As
     text = (message.text or "").strip()
     data = await state.get_data()
     if text in TYPE_TEXTS:
-        # The current inline prompt already asks for typed input; just wait for the address.
+        await message.answer(t(lang, "co.address_type_now"))
         return
     if text in BACK_TEXTS:
         old_prompt = data.get("co_prompt_id")
@@ -689,8 +693,11 @@ async def co_summary(callback: CallbackQuery, session: AsyncSession, user: User,
 @router.callback_query(F.data == "co:edit_phone")
 async def co_edit_phone(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await answer(callback)
-    await _ask_phone(callback.bot, callback.message.chat.id, lang, state, old_message_id=callback.message.message_id)
     await state.update_data(co_edit="phone")
+    await _ask_phone(
+        callback.bot, callback.message.chat.id, lang, state,
+        old_message_id=callback.message.message_id, preserve=True,
+    )
 
 
 @router.callback_query(F.data == "co:edit_name")
@@ -798,11 +805,7 @@ async def co_confirm(
     await state.clear()
     await session.commit()
     text = t(lang, "order.received", order_no=esc(order.order_no)) + "\n\n" + order_body_text(order, lang)
-    await show(
-        callback,
-        text,
-        kb([[btn(t(lang, "order.btn.track"), f"order:view:{order.id}"), btn(t(lang, "common.home"), "menu:home")]]),
-    )
+    await show(callback, text, order_complete_kb(lang, order.id))
     fallback_admins = list(getattr(app_settings, "admin_id_list", []) or [])
     default_lang = getattr(app_settings, "default_language", "am")
     tz_name = getattr(app_settings, "timezone", "Africa/Addis_Ababa")

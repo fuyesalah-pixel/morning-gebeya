@@ -150,14 +150,14 @@ def admin_delete_confirm_kb(lang: str, product_id: int) -> InlineKeyboardMarkup:
 def ap_category_kb(lang: str, top_categories: list) -> InlineKeyboardMarkup:
     buttons = [btn(category_name(c, lang), f"ap:cat:{c.id}") for c in top_categories]
     rows = _chunks(buttons)
-    rows.append([btn(t(lang, "common.cancel"), "ap:cancel")])
+    rows.append([btn(t(lang, "common.cancel"), "ap:cancel"), btn(t(lang, "admin.btn.home"), "adm:home")])
     return kb(rows)
 
 
 def ap_subcategory_kb(lang: str, parent_id: int, subcategories: list) -> InlineKeyboardMarkup:
     buttons = [btn(category_name(c, lang), f"ap:sub:{c.id}") for c in subcategories]
     rows = _chunks(buttons)
-    rows.append([btn(t(lang, "common.back"), "ap:start"), btn(t(lang, "common.cancel"), "ap:cancel")])
+    rows.append([btn(t(lang, "common.back"), "ap:back"), btn(t(lang, "common.cancel"), "ap:cancel")])
     return kb(rows)
 
 
@@ -165,7 +165,7 @@ def ap_skip_kb(lang: str, skip_cb: str) -> InlineKeyboardMarkup:
     return kb(
         [
             [btn(t(lang, "ap.skip"), skip_cb)],
-            [btn(t(lang, "common.cancel"), "ap:cancel")],
+            [btn(t(lang, "common.back"), "ap:back"), btn(t(lang, "common.cancel"), "ap:cancel")],
         ]
     )
 
@@ -173,8 +173,8 @@ def ap_skip_kb(lang: str, skip_cb: str) -> InlineKeyboardMarkup:
 def ap_media_kb(lang: str) -> InlineKeyboardMarkup:
     return kb(
         [
-            [btn(t(lang, "media.btn.done"), "ap:media_done"), btn(t(lang, "media.btn.skip"), "ap:media_done")],
-            [btn(t(lang, "common.cancel"), "ap:cancel")],
+            [btn(t(lang, "ap.media_done"), "ap:media_done")],
+            [btn(t(lang, "common.back"), "ap:back"), btn(t(lang, "common.cancel"), "ap:cancel")],
         ]
     )
 
@@ -183,7 +183,7 @@ def ap_preview_kb(lang: str) -> InlineKeyboardMarkup:
     return kb(
         [
             [btn(t(lang, "ap.btn.publish"), "ap:publish")],
-            [btn(t(lang, "common.cancel"), "ap:cancel")],
+            [btn(t(lang, "common.back"), "ap:back"), btn(t(lang, "common.cancel"), "ap:cancel")],
         ]
     )
 

@@ -46,7 +46,7 @@ from bot.utils import clean_text, esc, money, parse_int, parse_money, truncate
 logger = logging.getLogger(__name__)
 router = Router(name="admin_products")
 
-ADD_TOTAL = 14
+ADD_TOTAL = 9
 LOW_STOCK_DEFAULT = 5
 
 
@@ -148,95 +148,228 @@ async def product_detail_callback(
 # ---------------------------------------------------------------- add-product wizard: callbacks
 
 
-@router.callback_query(F.data == "ap:start", IsAdmin())
-async def ap_start(callback: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext, admin) -> None:
-    await state.clear()
-    await state.set_state(AddProductStates.confirm)
-    await state.update_data(ap_media=[], ap_sizes=[], ap_colors=[], ap_brand=None)
+async def _delete_quietly(bot, chat_id: int, message_id: int | None) -> None:
+    if not message_id:
+        return
+    try:
+        await bot.delete_message(chat_id, int(message_id))
+    except Exception:  # noqa: BLE001 - stale prompt cleanup is best effort
+        pass
+
+
+def _optional(value: str) -> str | None:
+    stripped = value.strip()
+    return None if stripped in {"-", "—", "none", "N/A"} else stripped
+
+
+def _split_fields(raw: str, expected: int, limits: list[int]) -> list[str] | None:
+    normalized = (raw or "").replace("｜", "|").strip()
+    parts = normalized.split("|") if "|" in normalized else [line for line in normalized.splitlines() if line.strip()]
+    if len(parts) != expected:
+        return None
+    result: list[str] = []
+    for part, limit in zip(parts, limits):
+        value = clean_text(part, limit)
+        if not value:
+            return None
+        result.append(value)
+    return result
+
+
+def _current_line(lang: str, data: dict, keys: tuple[str, ...]) -> str:
+    values = [str(data[key]) for key in keys if data.get(key) not in (None, "")]
+    return t(lang, "ap.current", values=esc(" | ".join(values))) if values else ""
+
+
+def _prompt_text(
+    lang: str, step: int, key: str, data: dict, *, current: tuple[str, ...] = (), **kwargs
+) -> str:
+    body = t(lang, key, **kwargs)
+    line = _current_line(lang, data, current)
+    if line:
+        body += "\n\n" + line
+    return _add_text(lang, step, body)
+
+
+def _step_kb(lang: str) -> object:
+    return kb([[btn(t(lang, "common.back"), "ap:back"), btn(t(lang, "common.cancel"), "ap:cancel")]])
+
+
+async def _show_step(callback: CallbackQuery, state: FSMContext, text: str, markup: object) -> None:
+    sent = await show(callback, text, markup)
+    if sent is not None:
+        await state.update_data(ap_prompt_id=sent.message_id)
+
+
+async def _send_prompt(bot, chat_id: int, state: FSMContext, text: str, markup: object) -> None:
+    data = await state.get_data()
+    await _delete_quietly(bot, chat_id, data.get("ap_prompt_id"))
+    sent = await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
+    await state.update_data(ap_prompt_id=sent.message_id)
+
+
+async def _show_category_step(callback: CallbackQuery, session: AsyncSession, state: FSMContext, lang: str) -> None:
     categories = await catalog_service.list_top_categories(session, include_inactive=True)
-    await answer(callback)
+    await state.set_state(AddProductStates.category)
     if not categories:
-        await show(
+        await _show_step(
             callback,
+            state,
             _add_text(lang, 1, t(lang, "admin.ap.no_categories")),
             kb([[btn(t(lang, "admin.btn.categories"), "ac:home"), btn(t(lang, "common.cancel"), "ap:cancel")]]),
         )
         return
-    await show(callback, _add_text(lang, 1, t(lang, "ap.choose_category")), ap_category_kb(lang, categories))
+    await _show_step(callback, state, _add_text(lang, 1, t(lang, "ap.choose_category")), ap_category_kb(lang, categories))
+
+
+async def _show_subcategory_step(
+    callback: CallbackQuery, session: AsyncSession, state: FSMContext, lang: str, parent_id: int | None = None
+) -> None:
+    data = await state.get_data()
+    parent_id = parent_id or int(data.get("ap_category_id") or 0)
+    subs = await catalog_service.list_subcategories(session, parent_id, include_inactive=True)
+    await state.set_state(AddProductStates.subcategory)
+    if not subs:
+        await _show_step(callback, state, _add_text(lang, 2, t(lang, "ap.no_sub")), _step_kb(lang))
+        return
+    await _show_step(callback, state, _add_text(lang, 2, t(lang, "ap.choose_sub")), ap_subcategory_kb(lang, parent_id, subs))
+
+
+async def _show_names_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.names)
+    await _show_step(
+        callback, state, _prompt_text(lang, 3, "ap.names", data, current=("ap_name_am", "ap_name_en")), _step_kb(lang)
+    )
+
+
+async def _show_media_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.media)
+    body = t(lang, "ap.media")
+    if data.get("ap_media"):
+        body += "\n\n" + t(lang, "media.received", count=len(data["ap_media"]))
+    await _show_step(callback, state, _add_text(lang, 4, body), ap_media_kb(lang))
+
+
+async def _show_details_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.details)
+    await _show_step(
+        callback,
+        state,
+        _prompt_text(lang, 5, "ap.details", data, current=("ap_description", "ap_brand")),
+        _step_kb(lang),
+    )
+
+
+async def _show_options_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.options)
+    current = ()
+    if data.get("ap_sizes") or data.get("ap_colors"):
+        current = ("ap_sizes", "ap_colors")
+        data = {**data, "ap_sizes": ", ".join(data.get("ap_sizes") or []), "ap_colors": ", ".join(data.get("ap_colors") or [])}
+    await _show_step(callback, state, _prompt_text(lang, 6, "ap.options", data, current=current), ap_skip_kb(lang, "ap:skip_options"))
+
+
+async def _show_pricing_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.pricing)
+    await _show_step(
+        callback,
+        state,
+        _prompt_text(lang, 7, "ap.pricing", data, retail=data.get("ap_retail", "0"), current=("ap_retail", "ap_wholesale", "ap_moq")),
+        _step_kb(lang),
+    )
+
+
+async def _show_stock_step(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
+    data = await state.get_data()
+    await state.set_state(AddProductStates.stock)
+    await _show_step(callback, state, _prompt_text(lang, 8, "ap.stock", data, current=("ap_stock",)), _step_kb(lang))
+
+
+@router.callback_query(F.data == "ap:start", IsAdmin())
+async def ap_start(callback: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext, admin) -> None:
+    await state.clear()
+    await state.update_data(ap_media=[], ap_sizes=[], ap_colors=[], ap_brand=None, ap_prompt_id=None)
+    await answer(callback)
+    await _show_category_step(callback, session, state, lang)
 
 
 @router.callback_query(F.data.startswith("ap:cat:"), IsAdmin())
 async def ap_category(callback: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext, admin) -> None:
     raw = callback.data.rsplit(":", 1)[-1]
-    data = await state.get_data()
     category = await catalog_service.get_category(session, int(raw)) if raw.isdigit() else None
-    if category is None or category.parent_id is not None:
-        await answer(callback, t(lang, "err.expired"), alert=True)
+    if category is None or category.parent_id is not None or not category.active:
+        await answer(callback, t(lang, "ap.publish_category_error"), alert=True)
         return
-    subs = await catalog_service.list_subcategories(session, category.id, include_inactive=True)
     await state.update_data(ap_category_id=category.id, ap_subcategory_id=None)
     await answer(callback)
-    if not subs:
-        await show(
-            callback,
-            _add_text(lang, 2, t(lang, "ap.no_sub")),
-            kb([[btn(t(lang, "common.back"), "ap:start"), btn(t(lang, "common.cancel"), "ap:cancel")]]),
-        )
-        return
-    await show(callback, _add_text(lang, 2, t(lang, "ap.choose_sub")), ap_subcategory_kb(lang, category.id, subs))
+    await _show_subcategory_step(callback, session, state, lang, category.id)
 
 
 @router.callback_query(F.data.startswith("ap:sub:"), IsAdmin())
-async def ap_subcategory(callback: CallbackQuery, lang: str, state: FSMContext, admin) -> None:
+async def ap_subcategory(callback: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext, admin) -> None:
     raw = callback.data.rsplit(":", 1)[-1]
     data = await state.get_data()
     sub_id = int(raw) if raw.isdigit() else 0
-    if not data.get("ap_category_id") or not sub_id:
-        await answer(callback, t(lang, "err.expired"), alert=True)
+    sub = await catalog_service.get_category(session, sub_id) if sub_id else None
+    if (
+        not data.get("ap_category_id") or sub is None
+        or sub.parent_id != int(data["ap_category_id"]) or not sub.active
+    ):
+        await answer(callback, t(lang, "ap.publish_category_error"), alert=True)
         return
     await state.update_data(ap_subcategory_id=sub_id)
-    await state.set_state(AddProductStates.name_am)
     await answer(callback)
-    await show(callback, _add_text(lang, 3, t(lang, "ap.name_am")), _cancel_only_kb(lang))
+    await _show_names_step(callback, state, lang)
+
+
+@router.callback_query(F.data == "ap:back", IsAdmin())
+async def ap_back(
+    callback: CallbackQuery, session: AsyncSession, lang: str, state: FSMContext, admin
+) -> None:
+    current = await state.get_state()
+    await answer(callback)
+    if current == AddProductStates.subcategory.state:
+        await _show_category_step(callback, session, state, lang)
+    elif current == AddProductStates.names.state:
+        await _show_subcategory_step(callback, session, state, lang)
+    elif current == AddProductStates.media.state:
+        await _show_names_step(callback, state, lang)
+    elif current == AddProductStates.details.state:
+        await _show_media_step(callback, state, lang)
+    elif current == AddProductStates.options.state:
+        await _show_details_step(callback, state, lang)
+    elif current == AddProductStates.pricing.state:
+        await _show_options_step(callback, state, lang)
+    elif current == AddProductStates.stock.state:
+        await _show_pricing_step(callback, state, lang)
+    elif current == AddProductStates.confirm.state:
+        await _show_stock_step(callback, state, lang)
+    else:
+        await _show_category_step(callback, session, state, lang)
 
 
 @router.callback_query(F.data == "ap:media_done", IsAdmin())
-async def ap_media_done(callback: CallbackQuery, lang: str, state: FSMContext, admin) -> None:
+async def ap_media_done(callback: CallbackQuery, state: FSMContext, lang: str, admin) -> None:
     if await state.get_state() != AddProductStates.media.state:
         await answer(callback, t(lang, "err.expired"), alert=True)
         return
-    await state.set_state(AddProductStates.description)
     await answer(callback)
-    await show(callback, _add_text(lang, 6, t(lang, "ap.description")), _cancel_only_kb(lang))
+    await _show_details_step(callback, state, lang)
 
 
-@router.callback_query(F.data == "ap:skip_brand", IsAdmin())
-async def ap_skip_brand(callback: CallbackQuery, lang: str, state: FSMContext, admin) -> None:
-    await state.update_data(ap_brand=None)
-    await state.set_state(AddProductStates.sizes)
-    await answer(callback)
-    await show(callback, _add_text(lang, 8, t(lang, "ap.sizes")), ap_skip_kb(lang, "ap:skip_sizes"))
-
-
-@router.callback_query(F.data == "ap:skip_sizes", IsAdmin())
-async def ap_skip_sizes(callback: CallbackQuery, lang: str, state: FSMContext, admin) -> None:
-    await state.update_data(ap_sizes=[])
-    await state.set_state(AddProductStates.colors)
-    await answer(callback)
-    await show(callback, _add_text(lang, 9, t(lang, "ap.colors")), ap_skip_kb(lang, "ap:skip_colors"))
-
-
-@router.callback_query(F.data == "ap:skip_colors", IsAdmin())
-async def ap_skip_colors(callback: CallbackQuery, lang: str, state: FSMContext, admin) -> None:
-    data = await state.get_data()
-    sizes = data.get("ap_sizes") or [""]
-    if len(sizes) > MAX_VARIANTS_PER_PRODUCT:
-        await answer(callback, t(lang, "ap.too_many_variants"), alert=True)
+@router.callback_query(F.data == "ap:skip_options", IsAdmin())
+async def ap_skip_options(callback: CallbackQuery, state: FSMContext, lang: str, admin) -> None:
+    if await state.get_state() != AddProductStates.options.state:
+        await answer(callback, t(lang, "err.expired"), alert=True)
         return
-    await state.update_data(ap_colors=[])
-    await state.set_state(AddProductStates.retail_price)
+    await state.update_data(ap_sizes=[], ap_colors=[])
     await answer(callback)
-    await show(callback, _add_text(lang, 10, t(lang, "ap.retail")), _cancel_only_kb(lang))
+    await _show_pricing_step(callback, state, lang)
 
 
 @router.callback_query(F.data == "ap:publish", IsAdmin())
@@ -245,15 +378,29 @@ async def ap_publish(
 ) -> None:
     data = await state.get_data()
     current = await state.get_state()
-    required = ("ap_category_id", "ap_subcategory_id", "ap_name_am", "ap_name_en", "ap_description", "ap_retail", "ap_wholesale", "ap_moq", "ap_stock")
+    required = (
+        "ap_category_id", "ap_subcategory_id", "ap_name_am", "ap_name_en",
+        "ap_description", "ap_retail", "ap_wholesale", "ap_moq", "ap_stock",
+    )
     if current != AddProductStates.confirm.state or any(data.get(k) is None for k in required):
         await state.clear()
         await answer(callback, t(lang, "err.expired"), alert=True)
         await show(callback, t(lang, "err.expired"), kb([[btn(t(lang, "admin.btn.home"), "adm:home")]]))
         return
+
+    parent = await catalog_service.get_category(session, int(data["ap_category_id"]))
+    sub = await catalog_service.get_category(session, int(data["ap_subcategory_id"]))
+    if (
+        parent is None or parent.parent_id is not None or not parent.active
+        or sub is None or sub.parent_id != parent.id or not sub.active
+    ):
+        await answer(callback, t(lang, "ap.publish_category_error"), alert=True)
+        await _show_category_step(callback, session, state, lang)
+        return
+
     try:
         product_input = ProductInput(
-            category_id=int(data["ap_category_id"]),
+            category_id=parent.id,
             name_am=data["ap_name_am"],
             name_en=data["ap_name_en"],
             description=data.get("ap_description"),
@@ -267,11 +414,11 @@ async def ap_publish(
             media=[(str(m[0]), str(m[1])) for m in (data.get("ap_media") or [])],
         )
         product = await catalog_service.create_product(session, product_input)
-    except Exception:  # noqa: BLE001 - invalid stored state is treated as an expired wizard
+    except Exception:  # noqa: BLE001 - keep the wizard data so the admin can retry
         logger.exception("Could not publish product from wizard data")
-        await state.clear()
-        await answer(callback, t(lang, "err.generic"), alert=True)
-        await show(callback, t(lang, "err.generic"), kb([[btn(t(lang, "admin.btn.home"), "adm:home")]]))
+        preview = await _preview_text(session, lang, data)
+        await answer(callback, t(lang, "ap.publish_failed"), alert=True)
+        await show(callback, t(lang, "ap.publish_failed") + "\n\n" + preview, ap_preview_kb(lang))
         return
     await state.clear()
     await answer(callback)
@@ -366,9 +513,11 @@ async def ap_media_message(message: Message, state: FSMContext, lang: str, admin
         file_id, media_type = message.video.file_id, "video"
     media.append([file_id, media_type])
     await state.update_data(ap_media=media)
-    await message.answer(
+    await _delete_quietly(message.bot, message.chat.id, data.get("ap_prompt_id"))
+    sent = await message.answer(
         t(lang, "media.received", count=len(media)), parse_mode="HTML", reply_markup=ap_media_kb(lang)
     )
+    await state.update_data(ap_prompt_id=sent.message_id)
 
 
 @router.message(AddProductStates, ~F.text.startswith("/"))
@@ -379,102 +528,89 @@ async def ap_input(message: Message, state: FSMContext, session: AsyncSession, l
         await message.answer(t(lang, "ap.media_need"), parse_mode="HTML", reply_markup=ap_media_kb(lang))
         return
     if message.text is None:
-        await message.answer(t(lang, "ap.need_text"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
+        await message.answer(t(lang, "ap.need_text"), parse_mode="HTML", reply_markup=_step_kb(lang))
         return
     text = message.text.strip()
     bot = message.bot
     chat_id = message.chat.id
 
-    if current == AddProductStates.name_am.state:
-        value = clean_text(text, 160)
-        if len(value) < 2:
-            await message.answer(t(lang, "ap.invalid_name"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
+    if current == AddProductStates.names.state:
+        fields = _split_fields(text, 2, [160, 160])
+        if fields is None or min(len(fields[0]), len(fields[1])) < 2:
+            await message.answer(t(lang, "ap.invalid_names"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_name_am=value)
-        await state.set_state(AddProductStates.name_en)
-        await bot.send_message(chat_id, _add_text(lang, 4, t(lang, "ap.name_en")), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-    elif current == AddProductStates.name_en.state:
-        value = clean_text(text, 160)
-        if len(value) < 2:
-            await message.answer(t(lang, "ap.invalid_name"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-            return
-        await state.update_data(ap_name_en=value)
+        await state.update_data(ap_name_am=fields[0], ap_name_en=fields[1])
         await state.set_state(AddProductStates.media)
-        await bot.send_message(chat_id, _add_text(lang, 5, t(lang, "ap.media")), parse_mode="HTML", reply_markup=ap_media_kb(lang))
-    elif current == AddProductStates.description.state:
-        value = clean_text(text, 600)
-        if len(value) < 3:
-            await message.answer(t(lang, "ap.invalid_desc"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
+        await _send_prompt(
+            bot, chat_id, state, _add_text(lang, 4, t(lang, "ap.media")), ap_media_kb(lang)
+        )
+        return
+
+    if current == AddProductStates.details.state:
+        fields = _split_fields(text, 2, [600, 120])
+        if fields is None or len(fields[0]) < 3:
+            await message.answer(t(lang, "ap.invalid_details"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_description=value)
-        await state.set_state(AddProductStates.brand)
-        await bot.send_message(chat_id, _add_text(lang, 7, t(lang, "ap.brand")), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_brand"))
-    elif current == AddProductStates.brand.state:
-        value = clean_text(text, 120)
-        if len(value) < 2:
-            await message.answer(t(lang, "ap.invalid_brand"), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_brand"))
+        await state.update_data(ap_description=fields[0], ap_brand=_optional(fields[1]))
+        await state.set_state(AddProductStates.options)
+        await _send_prompt(
+            bot, chat_id, state, _prompt_text(lang, 6, "ap.options", await state.get_data()),
+            ap_skip_kb(lang, "ap:skip_options"),
+        )
+        return
+
+    if current == AddProductStates.options.state:
+        fields = _split_fields(text, 2, [41, 41])
+        sizes = _parse_options(fields[0]) if fields else None
+        colors = _parse_options(fields[1]) if fields else None
+        if sizes is None or colors is None:
+            await message.answer(t(lang, "ap.invalid_options"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_brand=value)
-        await state.set_state(AddProductStates.sizes)
-        await bot.send_message(chat_id, _add_text(lang, 8, t(lang, "ap.sizes")), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_sizes"))
-    elif current == AddProductStates.sizes.state:
-        options = _parse_options(text)
-        if options is None:
-            await message.answer(t(lang, "ap.invalid_list"), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_sizes"))
+        if max(1, len(sizes)) * max(1, len(colors)) > MAX_VARIANTS_PER_PRODUCT:
+            await message.answer(t(lang, "ap.too_many_variants"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_sizes=options)
-        await state.set_state(AddProductStates.colors)
-        await bot.send_message(chat_id, _add_text(lang, 9, t(lang, "ap.colors")), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_colors"))
-    elif current == AddProductStates.colors.state:
-        options = _parse_options(text)
-        if options is None:
-            await message.answer(t(lang, "ap.invalid_list"), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_colors"))
+        await state.update_data(ap_sizes=sizes, ap_colors=colors)
+        await state.set_state(AddProductStates.pricing)
+        await _send_prompt(
+            bot, chat_id, state,
+            _prompt_text(lang, 7, "ap.pricing", await state.get_data(), retail=data.get("ap_retail", "0")),
+            _step_kb(lang),
+        )
+        return
+
+    if current == AddProductStates.pricing.state:
+        fields = _split_fields(text, 3, [20, 20, 10])
+        if fields is None:
+            await message.answer(t(lang, "ap.invalid_pricing"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        sizes = data.get("ap_sizes") or [""]
-        if len(sizes) * max(1, len(options)) > MAX_VARIANTS_PER_PRODUCT:
-            await message.answer(t(lang, "ap.too_many_variants"), parse_mode="HTML", reply_markup=ap_skip_kb(lang, "ap:skip_colors"))
+        retail = parse_money(fields[0])
+        wholesale = parse_money(fields[1])
+        moq = parse_int(fields[2], minimum=1, maximum=100_000)
+        if retail is None or wholesale is None or moq is None:
+            await message.answer(t(lang, "ap.invalid_pricing"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_colors=options)
-        await state.set_state(AddProductStates.retail_price)
-        await bot.send_message(chat_id, _add_text(lang, 10, t(lang, "ap.retail")), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-    elif current == AddProductStates.retail_price.state:
-        value = parse_money(text)
-        if value is None:
-            await message.answer(t(lang, "admin.invalid.price"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
+        if wholesale > retail:
+            await message.answer(t(lang, "edit.wholesale_gt_retail"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_retail=str(value))
-        await state.set_state(AddProductStates.wholesale_price)
-        await bot.send_message(chat_id, _add_text(lang, 11, t(lang, "ap.wholesale", retail=money(value))), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-    elif current == AddProductStates.wholesale_price.state:
-        value = parse_money(text)
-        if value is None:
-            await message.answer(t(lang, "admin.invalid.price"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-            return
-        if value > Decimal(str(data.get("ap_retail", "0"))):
-            await message.answer(t(lang, "edit.wholesale_gt_retail"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-            return
-        await state.update_data(ap_wholesale=str(value))
-        await state.set_state(AddProductStates.moq)
-        await bot.send_message(chat_id, _add_text(lang, 12, t(lang, "ap.moq")), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-    elif current == AddProductStates.moq.state:
-        value = parse_int(text, minimum=1, maximum=100_000)
-        if value is None:
-            await message.answer(t(lang, "ap.invalid_moq"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-            return
-        await state.update_data(ap_moq=value)
+        await state.update_data(ap_retail=str(retail), ap_wholesale=str(wholesale), ap_moq=moq)
         await state.set_state(AddProductStates.stock)
-        await bot.send_message(chat_id, _add_text(lang, 13, t(lang, "ap.stock")), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
-    elif current == AddProductStates.stock.state:
-        value = parse_int(text, minimum=0, maximum=100_000)
-        if value is None:
-            await message.answer(t(lang, "edit.invalid_stock"), parse_mode="HTML", reply_markup=_cancel_only_kb(lang))
+        await _send_prompt(
+            bot, chat_id, state, _prompt_text(lang, 8, "ap.stock", await state.get_data()), _step_kb(lang)
+        )
+        return
+
+    if current == AddProductStates.stock.state:
+        stock = parse_int(text, minimum=0, maximum=100_000)
+        if stock is None:
+            await message.answer(t(lang, "edit.invalid_stock"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
-        await state.update_data(ap_stock=value)
+        await state.update_data(ap_stock=stock)
         await state.set_state(AddProductStates.confirm)
-        preview = await _preview_text(session, lang, {**data, "ap_stock": value})
-        await bot.send_message(chat_id, preview, parse_mode="HTML", reply_markup=ap_preview_kb(lang))
-    else:
-        await message.answer(t(lang, "err.expired"))
+        preview = await _preview_text(session, lang, await state.get_data())
+        await _send_prompt(bot, chat_id, state, preview, ap_preview_kb(lang))
+        return
+
+    await message.answer(t(lang, "err.expired"))
 
 
 # ---------------------------------------------------------------- edit / delete

@@ -94,6 +94,15 @@ def edit_kb(lang: str) -> InlineKeyboardMarkup:
     )
 
 
+def order_complete_kb(lang: str, order_id: int) -> InlineKeyboardMarkup:
+    return kb(
+        [
+            [btn(t(lang, "order.btn.track"), f"order:view:{order_id}"), btn(t(lang, "order.btn.my_orders"), "orders:list")],
+            [btn(t(lang, "order.btn.shop_more"), "ct:home"), btn(t(lang, "common.home"), "menu:home")],
+        ]
+    )
+
+
 def redirect_order_kb(lang: str, url: str | None = None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if url:

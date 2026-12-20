@@ -39,16 +39,13 @@ class BulkStates(StatesGroup):
 
 
 class AddProductStates(StatesGroup):
-    name_am = State()
-    name_en = State()
+    category = State()
+    subcategory = State()
+    names = State()
     media = State()
-    description = State()
-    brand = State()
-    sizes = State()
-    colors = State()
-    retail_price = State()
-    wholesale_price = State()
-    moq = State()
+    details = State()
+    options = State()
+    pricing = State()
     stock = State()
     confirm = State()
 

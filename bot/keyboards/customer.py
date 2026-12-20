@@ -249,7 +249,12 @@ def quantity_kb(
             label = t(lang, "opt.quick_qty", qty=value)
         quick_buttons.append(btn(label, f"opt:qty:set:{value}"))
     rows.extend(quick_buttons[i:i + 2] for i in range(0, len(quick_buttons), 2))
-    rows.append([btn(t(lang, "opt.confirm"), "opt:qty:add:0")])
+    rows.append(
+        [
+            btn(t(lang, "opt.btn.add_cart"), "opt:qty:add:0"),
+            btn(t(lang, "opt.btn.buy_now"), "opt:qty:buy:0"),
+        ]
+    )
     rows.append([btn(t(lang, "common.back"), "opt:back:0:0")])
     return kb(rows)
 
@@ -257,10 +262,11 @@ def quantity_kb(
 def added_to_cart_kb(lang: str) -> InlineKeyboardMarkup:
     return kb(
         [
+            [btn(t(lang, "cart.btn.checkout_now"), "cart:checkout")],
             [
                 btn(t(lang, "cart.btn.view"), "cart:view"),
                 btn(t(lang, "cart.btn.keep"), "ct:home"),
-            ]
+            ],
         ]
     )
 

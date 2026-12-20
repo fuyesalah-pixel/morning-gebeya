@@ -834,7 +834,8 @@ async def option_qty(
         await answer(callback, t(lang, "err.expired"), alert=True)
         return
     action = parts[2]
-    if action == "add":
+    if action in {"add", "buy"}:
+        await state.update_data(opt_buy_now=(action == "buy"))
         await _confirm_add(callback, session, user, lang, state)
         return
     data, product, variant, min_qty, wholesale = await _opt_context(session, user, state)
