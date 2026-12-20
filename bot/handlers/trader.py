@@ -198,7 +198,7 @@ async def reg_location_input(
             logger.exception("Could not notify admins about trader application")
 
 
-@router.message(TraderRegStates, ~F.text.startswith("/"))
+@router.message(StateFilter(TraderRegStates), ~F.text.startswith("/"))
 async def reg_wrong_input(message: Message, lang: str) -> None:
     await message.answer(
         t(lang, "co.use_buttons"),

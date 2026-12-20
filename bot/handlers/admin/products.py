@@ -797,7 +797,7 @@ async def ep_media_message(message: Message, state: FSMContext, session: AsyncSe
     )
 
 
-@router.message(EditProductStates, ~F.text.startswith("/"))
+@router.message(StateFilter(EditProductStates), ~F.text.startswith("/"))
 async def ep_input(message: Message, state: FSMContext, session: AsyncSession, lang: str, admin, app_settings=None) -> None:
     current = await state.get_state()
     data = await state.get_data()

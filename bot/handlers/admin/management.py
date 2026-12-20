@@ -8,6 +8,7 @@ import re
 from decimal import Decimal
 
 from aiogram import F, Router
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -301,7 +302,7 @@ async def admin_categories_dispatch(
     await answer(callback, t(lang, "err.expired"), alert=True)
 
 
-@router.message(CategoryStates, IsAdmin(), ~F.text.startswith("/"))
+@router.message(StateFilter(CategoryStates), IsAdmin(), ~F.text.startswith("/"))
 async def category_input(message: Message, state: FSMContext, session: AsyncSession, lang: str, admin) -> None:
     if admin.role != "owner":
         await state.clear()

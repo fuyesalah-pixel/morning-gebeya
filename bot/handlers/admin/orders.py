@@ -7,6 +7,7 @@ import re
 from datetime import datetime, timezone
 
 from aiogram import F, Router
+from aiogram.filters import StateFilter
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -220,7 +221,7 @@ async def admin_order_detail(
 # ---------------------------------------------------------------- admin order text input
 
 
-@router.message(OrderAdminStates, ~F.text.startswith("/"))
+@router.message(StateFilter(OrderAdminStates), ~F.text.startswith("/"))
 async def admin_order_input(
     message: Message, state: FSMContext, session: AsyncSession, lang: str, admin
 ) -> None:
