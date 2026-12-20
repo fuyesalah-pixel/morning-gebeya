@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.config import get_settings
 from bot.db import create_engine, create_session_factory
-from bot.models import Category, Product
+from bot.models import Category, Product, ProductMedia
 from bot.services.catalog import ProductInput, create_category, create_product
 
 CATEGORIES: list[tuple[tuple[str, str], list[tuple[str, str]]]] = [
@@ -240,6 +240,40 @@ async def _find_category(
     return (await session.scalars(stmt)).first()
 
 
+PRODUCT_IMAGES: dict[str, list[str]] = {
+    "Men's Check Shirt": [
+        "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Women's Long Dress": [
+        "https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Men's Sneakers": [
+        "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Women's Heels": [
+        "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Smartphone 128GB": [
+        "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=900&q=80&auto=format&fit=crop",
+    ],
+    "15-inch Laptop": [
+        "https://images.unsplash.com/photo-1496181133206-80ce9b88a853?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Bluetooth Headphones": [
+        "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Face Vitamin C Serum": [
+        "https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Women's Perfume 50ml": [
+        "https://images.unsplash.com/photo-1541643600914-78b084683601?w=900&q=80&auto=format&fit=crop",
+    ],
+    "Matte Lipstick Set": [
+        "https://images.unsplash.com/photo-1586495777744-4413f21062fa?w=900&q=80&auto=format&fit=crop",
+    ],
+}
+
+
 async def seed(session: AsyncSession) -> tuple[int, int]:
     """Ensure sample categories and products exist. Returns (categories_added, products_added)."""
     added_cats = 0
@@ -260,15 +294,21 @@ async def seed(session: AsyncSession) -> tuple[int, int]:
     await session.flush()
 
     for top_en, sub_en, payload in PRODUCTS:
-        exists = await session.scalar(
-            select(func.count()).select_from(Product).where(Product.name_en == payload["name_en"])
-        )
-        if exists:
-            continue
-        category = lookup[(top_en, sub_en)]
-        data = ProductInput(category_id=category.id, **payload)
-        await create_product(session, data)
-        added_products += 1
+        product = (await session.scalars(select(Product).where(Product.name_en == payload["name_en"]))).first()
+        if product is None:
+            category = lookup[(top_en, sub_en)]
+            data = ProductInput(category_id=category.id, **payload)
+            product = await create_product(session, data)
+            added_products += 1
+        # Attach seed images if product has no media yet.
+        if product is not None:
+            existing_media = await session.scalar(
+                select(func.count()).select_from(ProductMedia).where(ProductMedia.product_id == product.id)
+            )
+            if not existing_media:
+                for url in PRODUCT_IMAGES.get(payload["name_en"], []):
+                    session.add(ProductMedia(product_id=product.id, telegram_file_id=url, type="photo"))
+                await session.flush()
 
     await session.commit()
     return added_cats, added_products
