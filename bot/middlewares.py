@@ -112,13 +112,17 @@ def error_fallback_kb(lang: str):
     return kb([[btn(t(lang, "common.home"), "menu:home")]])
 
 
-async def error_handler(event: ErrorEvent, bot: Bot | None = None) -> bool:
+async def error_handler(event: ErrorEvent, bot: Bot | None = None, session=None, lang: str = "en", **kwargs) -> bool:
     """Global fallback: log, then tell the user something went wrong with a Main Menu button."""
     exception = event.exception
     logger.error("Unhandled update error: %s", exception, exc_info=exception)
-    update = event.update
-    data = event.data or {}
-    lang = data.get("lang") or "en"
+    update = getattr(event, "update", None)
+    if session is not None:
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception("Rollback after handler error failed")
+    lang = (lang or kwargs.get("lang") or "en")
     markup = error_fallback_kb(lang)
     if update is None:
         return True
@@ -129,14 +133,14 @@ async def error_handler(event: ErrorEvent, bot: Bot | None = None) -> bool:
                 await cq.answer(t(lang, "err.generic"), show_alert=True)
             except TelegramBadRequest:
                 pass
-            if cq.message is not None:
+            if cq.message is not None and bot is not None:
                 try:
-                    await cq.bot.send_message(cq.message.chat.id, t(lang, "err.generic"), parse_mode="HTML", reply_markup=markup)
+                    await bot.send_message(cq.message.chat.id, t(lang, "err.generic"), parse_mode="HTML", reply_markup=markup)
                 except TelegramBadRequest:
                     pass
-        elif update.message is not None:
+        elif getattr(update, "message", None) is not None and bot is not None:
             try:
-                await update.message.bot.send_message(update.message.chat.id, t(lang, "err.generic"), parse_mode="HTML", reply_markup=markup)
+                await bot.send_message(update.message.chat.id, t(lang, "err.generic"), parse_mode="HTML", reply_markup=markup)
             except TelegramBadRequest:
                 pass
     except Exception:  # noqa: BLE001 - error handler must never raise

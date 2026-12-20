@@ -1,10 +1,11 @@
-"""Trader registration (with admin approval) and bulk quote requests."""
+﻿"""Trader registration (with admin approval) and bulk quote requests."""
 
 from __future__ import annotations
 
 import logging
 
 from aiogram import F, Router
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -190,7 +191,7 @@ async def reg_location_input(
                 bot, session, "admin.notify.trader_new", settings_map,
                 fallback_admin_ids=fallback_admins, default_lang=default_lang,
                 markup_builder=lambda admin_lang: kb([[btn(t(admin_lang, "admin.notify.trader_new_btn"), "adm:traders:1")]]),
-                name=esc(user.name or "—"), shop=esc(shop), phone=esc(phone),
+                name=esc(user.name or "â€”"), shop=esc(shop), phone=esc(phone),
                 location=esc(location), tg_id=user.telegram_id,
             )
         except Exception:  # noqa: BLE001 - application is saved even if admins cannot be reached now
@@ -224,8 +225,8 @@ def _bulk_confirm_text(lang: str, data: dict) -> str:
     return t(
         lang,
         "bulk.confirm",
-        product=esc(str(data.get("bulk_product") or "—")),
-        quantity=data.get("bulk_quantity", "—"),
+        product=esc(str(data.get("bulk_product") or "â€”")),
+        quantity=data.get("bulk_quantity", "â€”"),
         notes=esc(data.get("bulk_notes") or t(lang, "bulk.no_notes")),
     )
 
@@ -380,9 +381,11 @@ async def bulk_notes_input(message: Message, state: FSMContext, lang: str) -> No
     )
 
 
-@router.message(BulkStates, ~F.text.startswith("/"))
+@router.message(StateFilter(BulkStates), ~F.text.startswith("/"))
 async def bulk_wrong_input(message: Message, lang: str) -> None:
     await message.answer(
         t(lang, "co.use_buttons"),
         reply_markup=kb([[btn(t(lang, "common.back"), "bulk:prev"), btn(t(lang, "common.cancel"), "bulk:cancel")]]),
     )
+
+

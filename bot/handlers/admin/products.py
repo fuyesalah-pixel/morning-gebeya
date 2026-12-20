@@ -1,4 +1,4 @@
-"""Admin product management: paginated list, add-product wizard and edit/delete."""
+﻿"""Admin product management: paginated list, add-product wizard and edit/delete."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import logging
 from decimal import Decimal
 
 from aiogram import F, Router
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,7 +76,7 @@ def _ep_cancel_kb(lang: str, product_id: int) -> object:
 
 def _panel_text(product: Product, lang: str, low_stock_threshold: int = LOW_STOCK_DEFAULT, notice: str | None = None) -> str:
     category = product.category
-    cat_label = category_name(category, lang) if category is not None else "—"
+    cat_label = category_name(category, lang) if category is not None else "â€”"
     text = t(
         lang,
         "admin.product.detail",
@@ -89,9 +90,9 @@ def _panel_text(product: Product, lang: str, low_stock_threshold: int = LOW_STOC
         stock_status=product_status_summary(product, lang, low_stock_threshold),
         visibility=t(lang, "admin.product.visible" if product.active else "admin.product.hidden"),
         sold_out=t(lang, "admin.product.yes" if product.sold_out_override else "admin.product.no"),
-        brand=esc(product.brand or "—"),
+        brand=esc(product.brand or "â€”"),
         media_count=len(product.media),
-        description=esc(truncate(product.description or "—", 300)),
+        description=esc(truncate(product.description or "â€”", 300)),
     )
     return (notice + "\n\n" + text) if notice else text
 
@@ -159,11 +160,11 @@ async def _delete_quietly(bot, chat_id: int, message_id: int | None) -> None:
 
 def _optional(value: str) -> str | None:
     stripped = value.strip()
-    return None if stripped in {"-", "—", "none", "N/A"} else stripped
+    return None if stripped in {"-", "â€”", "none", "N/A"} else stripped
 
 
 def _split_fields(raw: str, expected: int, limits: list[int]) -> list[str] | None:
-    normalized = (raw or "").replace("｜", "|").strip()
+    normalized = (raw or "").replace("ï½œ", "|").strip()
     parts = normalized.split("|") if "|" in normalized else [line for line in normalized.splitlines() if line.strip()]
     if len(parts) != expected:
         return None
@@ -442,9 +443,9 @@ async def ap_cancel(
 
 def _parse_options(raw: str) -> list[str] | None:
     text = raw.strip()
-    if text in {"-", "—"}:
+    if text in {"-", "â€”"}:
         return []
-    parts = text.replace("，", ",").replace("、", ",").split(",")
+    parts = text.replace("ï¼Œ", ",").replace("ã€", ",").split(",")
     result: list[str] = []
     for part in parts:
         item = clean_text(part, 41)
@@ -462,7 +463,7 @@ def _parse_options(raw: str) -> list[str] | None:
 async def _preview_text(session: AsyncSession, lang: str, data: dict) -> str:
     category = await catalog_service.get_category(session, int(data["ap_subcategory_id"]))
     parent = await catalog_service.get_category(session, int(data["ap_category_id"]))
-    cat_label = " → ".join(
+    cat_label = " â†’ ".join(
         x for x in [
             category_name(parent, lang) if parent else None,
             category_name(category, lang) if category else None,
@@ -472,7 +473,7 @@ async def _preview_text(session: AsyncSession, lang: str, data: dict) -> str:
     colors = data.get("ap_colors") or []
     lines = [
         f"<b>{esc(data['ap_name_am'])} / {esc(data['ap_name_en'])}</b>",
-        t(lang, "admin.ap.card_category", category=esc(cat_label or "—")),
+        t(lang, "admin.ap.card_category", category=esc(cat_label or "â€”")),
         t(lang, "product.retail_price", price=money(Decimal(str(data["ap_retail"])))),
         t(lang, "product.wholesale_price", price=money(Decimal(str(data["ap_wholesale"])))),
         t(lang, "product.moq", moq=int(data["ap_moq"])),
@@ -520,7 +521,7 @@ async def ap_media_message(message: Message, state: FSMContext, lang: str, admin
     await state.update_data(ap_prompt_id=sent.message_id)
 
 
-@router.message(AddProductStates, ~F.text.startswith("/"))
+@router.message(StateFilter(AddProductStates), ~F.text.startswith("/"))
 async def ap_input(message: Message, state: FSMContext, session: AsyncSession, lang: str, admin) -> None:
     current = await state.get_state()
     data = await state.get_data()
@@ -651,7 +652,7 @@ async def ep_dispatch(
         elif action == "wholesale":
             prompt = t(lang, "edit.prompt_wholesale", current=money(product.wholesale_price), retail=money(product.retail_price))
         else:
-            prompt = t(lang, "edit.prompt_desc", current=esc(truncate(product.description or "—", 300)))
+            prompt = t(lang, "edit.prompt_desc", current=esc(truncate(product.description or "â€”", 300)))
         await show(callback, prompt, _ep_cancel_kb(lang, pid))
         return
 
@@ -872,3 +873,5 @@ async def ep_input(message: Message, state: FSMContext, session: AsyncSession, l
     await session.flush()
     await state.clear()
     await _send_panel_message(message.bot, message.chat.id, product, lang, _threshold(app_settings), t(lang, "edit.saved"))
+
+

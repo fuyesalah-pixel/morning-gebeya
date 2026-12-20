@@ -1,4 +1,4 @@
-"""Checkout FSM: phone, name, delivery, payment, summary and order creation."""
+﻿"""Checkout FSM: phone, name, delivery, payment, summary and order creation."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import logging
 from decimal import Decimal
 
 from aiogram import F, Router
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -117,8 +118,8 @@ async def _summary_text(session: AsyncSession, user: User, lang: str, data: dict
     if data["co_delivery_type"] == "pickup":
         lines.append(t(lang, "summary.pickup"))
     else:
-        city = t(lang, "checkout.other_region") if data.get("co_city") == OTHER_REGION else data.get("co_city", "—")
-        lines.append(t(lang, "summary.delivery", city=esc(city), address=esc(data.get("co_address") or "—")))
+        city = t(lang, "checkout.other_region") if data.get("co_city") == OTHER_REGION else data.get("co_city", "â€”")
+        lines.append(t(lang, "summary.delivery", city=esc(city), address=esc(data.get("co_address") or "â€”")))
     lines.append(t(lang, "summary.payment", method=esc(payment_label(data["co_payment"], lang))))
     return "\n".join(lines)
 
@@ -189,7 +190,7 @@ async def begin_checkout(
             co_edit=None,
             co_prompt_id=callback.message.message_id,
         )
-        saved_addr = f"{user.saved_city} — {user.saved_address}"
+        saved_addr = f"{user.saved_city} â€” {user.saved_address}"
         text = t(lang, "co.use_saved_title") + "\n\n" + t(
             lang, "co.saved_summary", name=esc(user.name or ""), phone=esc(user.phone or ""), address=esc(saved_addr)
         )
@@ -440,7 +441,7 @@ async def checkout_proof_wrong(message: Message, state: FSMContext, lang: str) -
     await message.answer(t(lang, "co.proof_invalid"))
 
 
-@router.message(CheckoutStates, ~F.text.startswith("/"))
+@router.message(StateFilter(CheckoutStates), ~F.text.startswith("/"))
 async def checkout_wrong_input(message: Message, state: FSMContext, lang: str) -> None:
     await message.answer(
         t(lang, "co.use_buttons"),
@@ -818,3 +819,5 @@ async def co_confirm(
             logger.warning("Order %s created but no admin notification was delivered", order.order_no)
     except Exception:  # noqa: BLE001 - notification failure must not fail the customer's order
         logger.exception("Admin notification failed for order %s", order.order_no)
+
+
