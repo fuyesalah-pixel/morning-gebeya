@@ -164,8 +164,18 @@ def _optional(value: str) -> str | None:
 
 
 def _split_fields(raw: str, expected: int, limits: list[int]) -> list[str] | None:
-    normalized = (raw or "").replace("ï½œ", "|").strip()
-    parts = normalized.split("|") if "|" in normalized else [line for line in normalized.splitlines() if line.strip()]
+    normalized = (raw or "").replace("｜", "|").strip()
+    if "|" in normalized:
+        parts = normalized.split("|")
+    else:
+        parts = [line for line in normalized.splitlines() if line.strip()]
+        if len(parts) != expected:
+            comma_parts = [p for p in normalized.split(",") if p.strip()]
+            space_parts = normalized.split()
+            if len(comma_parts) == expected:
+                parts = comma_parts
+            elif len(space_parts) == expected:
+                parts = space_parts
     if len(parts) != expected:
         return None
     result: list[str] = []
@@ -497,7 +507,7 @@ async def _preview_text(session: AsyncSession, lang: str, data: dict) -> str:
     )
 
 
-@router.message(AddProductStates.media, F.photo | F.video)
+@router.message(AddProductStates.media, F.photo | F.video, IsAdmin())
 async def ap_media_message(message: Message, state: FSMContext, lang: str, admin) -> None:
     data = await state.get_data()
     if not data.get("ap_subcategory_id"):
@@ -521,7 +531,7 @@ async def ap_media_message(message: Message, state: FSMContext, lang: str, admin
     await state.update_data(ap_prompt_id=sent.message_id)
 
 
-@router.message(StateFilter(AddProductStates), ~F.text.startswith("/"))
+@router.message(StateFilter(AddProductStates), ~F.text.startswith("/"), IsAdmin())
 async def ap_input(message: Message, state: FSMContext, session: AsyncSession, lang: str, admin) -> None:
     current = await state.get_state()
     data = await state.get_data()
@@ -537,6 +547,10 @@ async def ap_input(message: Message, state: FSMContext, session: AsyncSession, l
 
     if current == AddProductStates.names.state:
         fields = _split_fields(text, 2, [160, 160])
+        if fields is None:
+            single = clean_text(text, 160)
+            if len(single) >= 2:
+                fields = [single, single]
         if fields is None or min(len(fields[0]), len(fields[1])) < 2:
             await message.answer(t(lang, "ap.invalid_names"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
@@ -549,6 +563,10 @@ async def ap_input(message: Message, state: FSMContext, session: AsyncSession, l
 
     if current == AddProductStates.details.state:
         fields = _split_fields(text, 2, [600, 120])
+        if fields is None:
+            desc = clean_text(text, 600)
+            if len(desc) >= 3:
+                fields = [desc, "-"]
         if fields is None or len(fields[0]) < 3:
             await message.answer(t(lang, "ap.invalid_details"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return
@@ -564,6 +582,11 @@ async def ap_input(message: Message, state: FSMContext, session: AsyncSession, l
         fields = _split_fields(text, 2, [41, 41])
         sizes = _parse_options(fields[0]) if fields else None
         colors = _parse_options(fields[1]) if fields else None
+        if fields is None:
+            # Accept a single list as sizes (e.g. "S,M,L" or "-")
+            one = _parse_options(text)
+            if one is not None:
+                sizes, colors = one, []
         if sizes is None or colors is None:
             await message.answer(t(lang, "ap.invalid_options"), parse_mode="HTML", reply_markup=_step_kb(lang))
             return

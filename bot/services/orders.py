@@ -1,4 +1,4 @@
-"""Checkout, order lifecycle, order history and bulk quote requests."""
+﻿"""Checkout, order lifecycle, order history and bulk quote requests."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ async def create_order(
     total = (subtotal + fee).quantize(Decimal("0.01"))
 
     order = Order(
-        order_no=f"TMP-{uuid.uuid4().hex}",
+        order_no=f"TMP-{uuid.uuid4().hex[:28]}",
         user_id=user.telegram_id,
         user=user,
         buyer_type=buyer_type,
@@ -365,3 +365,4 @@ async def list_bulk_requests(
         .limit(page_size)
     )
     return list((await session.scalars(stmt)).all()), page, pages, total
+
